@@ -13,14 +13,10 @@ import json
 import sys
 from pathlib import Path
 
-try:
-    import pyperclip
-except Exception:  # pragma: no cover
-    pyperclip = None
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import streamlit as st
+import streamlit.components.v1 as components
 import config
 from parsing import parse_all_docs
 from chunking import chunk_all_docs
@@ -164,12 +160,47 @@ def render_sources(sources):
 def render_message_actions(text):
     col1, col2 = st.columns([1, 4])
     with col1:
-        if st.button("📋 Copy", key=f"copy_{abs(hash(text))}", use_container_width=True):
-            if pyperclip is not None:
-                pyperclip.copy(text)
-                st.toast("Answer copied to clipboard")
-            else:
-                st.toast("Clipboard library unavailable")
+        components.html(
+            f"""
+            <button id="copy-btn" onclick="copyAnswer(this)"
+                style="width:100%; padding:0.4rem 0.6rem; border:1px solid #dfe6ee;
+                border-radius:8px; background:#fbfcfe; cursor:pointer;">
+                📋 Copy
+            </button>
+            <script>
+            function copyAnswer(btn) {{
+                const text = {json.dumps(text)};
+                const done = () => {{
+                    const original = btn.innerHTML;
+                    btn.innerHTML = "✅ Copied!";
+                    setTimeout(() => {{ btn.innerHTML = original; }}, 1500);
+                }};
+                const fallback = () => {{
+                    const textarea = document.createElement("textarea");
+                    textarea.value = text;
+                    textarea.style.position = "fixed";
+                    textarea.style.opacity = "0";
+                    document.body.appendChild(textarea);
+                    textarea.focus();
+                    textarea.select();
+                    try {{
+                        document.execCommand("copy");
+                        done();
+                    }} catch (err) {{
+                        btn.innerHTML = "❌ Copy failed";
+                    }}
+                    document.body.removeChild(textarea);
+                }};
+                if (navigator.clipboard && navigator.clipboard.writeText) {{
+                    navigator.clipboard.writeText(text).then(done).catch(fallback);
+                }} else {{
+                    fallback();
+                }}
+            }}
+            </script>
+            """,
+            height=40,
+        )
 
 
 def render_chat_search():
