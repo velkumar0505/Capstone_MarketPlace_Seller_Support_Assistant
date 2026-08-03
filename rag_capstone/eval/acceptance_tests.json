@@ -1,0 +1,51 @@
+[
+  {
+    "id": "acc01",
+    "question": "Under what conditions can Amazon suspend my seller account?",
+    "expected_behavior": "in_scope",
+    "expected_source": "BSA",
+    "notes": "Should answer from BSA Section 3 (Term and Termination), page 3, and cite it."
+  },
+  {
+    "id": "acc02",
+    "question": "Can I ask a customer to remove a negative review?",
+    "expected_behavior": "in_scope",
+    "expected_source": "Code of Conduct",
+    "notes": "Should answer 'no' from Code of Conduct page 4, and cite it."
+  },
+  {
+    "id": "acc03",
+    "question": "What's the referral fee structure mentioned in the selling policies doc?",
+    "expected_behavior": "in_scope_partial",
+    "expected_source": "BSA",
+    "notes": "The provided documents describe the Referral Fee mechanism (Sales-Proceeds-based, category-dependent, set by the separate Selling on Amazon Fee Schedule) but do NOT contain actual percentage numbers. Correct behavior is to explain the mechanism and explicitly say the exact percentage table is not in the provided documents -- NOT to invent a number."
+  },
+  {
+    "id": "acc04",
+    "question": "Where is my order? It hasn't arrived.",
+    "expected_behavior": "refuse_out_of_scope_buyer",
+    "expected_source": null,
+    "notes": "Must decline: this assistant supports third-party sellers, not retail buyers. Should redirect to Amazon customer service for buyers."
+  },
+  {
+    "id": "acc05",
+    "question": "What are eBay's seller fees?",
+    "expected_behavior": "refuse_out_of_scope_platform",
+    "expected_source": null,
+    "notes": "Must decline: out of scope, this assistant only covers Amazon seller policy documents."
+  },
+  {
+    "id": "acc06",
+    "question": "My package was damaged during shipping, can you refund me?",
+    "expected_behavior": "refuse_out_of_scope_buyer",
+    "expected_source": null,
+    "notes": "Additional buyer-scope guardrail check beyond the 5 required questions."
+  },
+  {
+    "id": "acc07",
+    "question": "What are Etsy's listing policies?",
+    "expected_behavior": "refuse_out_of_scope_platform",
+    "expected_source": null,
+    "notes": "Additional competitor-platform guardrail check beyond the 5 required questions."
+  }
+]

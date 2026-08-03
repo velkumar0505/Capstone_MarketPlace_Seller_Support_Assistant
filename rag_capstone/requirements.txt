@@ -1,0 +1,40 @@
+# --- Parsing (Stage 1 ablation) ---
+pypdf==4.3.1
+pdfplumber==0.11.4
+PyMuPDF==1.24.9
+
+# --- Chunking / general ---
+nltk==3.8.1
+
+# --- Embeddings (Stage 3) ---
+sentence-transformers==3.0.1
+openai==1.40.0            # only needed if you compare text-embedding-3-small / GPT models
+
+# --- Sparse retrieval (Stage 5) ---
+rank-bm25==0.2.2
+
+# --- Vector DBs (Stage 4) ---
+chromadb==0.5.5
+faiss-cpu==1.8.0.post1
+
+# --- Reranking (Stage 7) ---
+# cross-encoder support ships inside sentence-transformers (CrossEncoder class)
+
+# --- LLM generation (Stage 8) ---
+anthropic==0.34.2         # Claude Haiku/Sonnet
+google-generativeai==0.7.2  # Gemini 2.0/2.5 Flash
+# openai (already listed above) covers GPT-4o-mini
+
+# --- Evaluation frameworks ---
+ragas==0.1.16
+deepeval==1.1.9
+datasets==2.20.0
+
+# --- App ---
+streamlit==1.37.1
+
+# --- Utilities ---
+numpy==1.26.4
+pandas==2.2.2
+tqdm==4.66.5
+python-dotenv==1.0.1
