@@ -8,6 +8,11 @@ whole pipeline's knobs in one place.
 import os
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover
+    load_dotenv = None
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
@@ -16,6 +21,11 @@ DATA_DIR = PROJECT_ROOT / "data"
 EVAL_DIR = PROJECT_ROOT / "eval"
 RESULTS_DIR = PROJECT_ROOT / "results"
 RESULTS_DIR.mkdir(exist_ok=True, parents=True)
+
+# Load .env from the project root if python-dotenv is available.
+if load_dotenv is not None:
+    load_dotenv(PROJECT_ROOT.parent / ".env")
+    load_dotenv(PROJECT_ROOT / ".env")
 
 PDF_FILES = {
     "BSA": DATA_DIR / "Amazon_Business_Solutions_Agreement.pdf",
@@ -50,15 +60,15 @@ DEFAULT_CHUNKING = "recursive_500_50"  # overwritten once Stage 2 has a winner
 #   key, in which case text-embedding-3-small is included automatically.
 # ---------------------------------------------------------------------------
 EMBEDDING_MODELS = [
-    {"name": "all-MiniLM-L6-v2", "backend": "sentence-transformers", "model_id": "sentence-transformers/all-MiniLM-L6-v2", "dims": 384},
-    {"name": "bge-small-en-v1.5", "backend": "sentence-transformers", "model_id": "BAAI/bge-small-en-v1.5", "dims": 384},
-    {"name": "multi-qa-mpnet-base-dot-v1", "backend": "sentence-transformers", "model_id": "sentence-transformers/multi-qa-mpnet-base-dot-v1", "dims": 768},
+    {"name": "all-MiniLM-L6-v2", "backend": "sentence-transformers", "model_id": "sentence-transformers/all-MiniLM-L6-v2", "dims": 384, "batch_size": 32, "normalize": True, "device": "cpu"},
+    {"name": "bge-small-en-v1.5", "backend": "sentence-transformers", "model_id": "BAAI/bge-small-en-v1.5", "dims": 384, "batch_size": 16, "normalize": True, "device": "cpu"},
+    {"name": "multi-qa-mpnet-base-dot-v1", "backend": "sentence-transformers", "model_id": "sentence-transformers/multi-qa-mpnet-base-dot-v1", "dims": 768, "batch_size": 16, "normalize": True, "device": "cpu"},
 ]
 if os.getenv("OPENAI_API_KEY"):
     EMBEDDING_MODELS.append(
-        {"name": "text-embedding-3-small", "backend": "openai", "model_id": "text-embedding-3-small", "dims": 1536}
+        {"name": "text-embedding-3-small", "backend": "openai", "model_id": "text-embedding-3-small", "dims": 1536, "batch_size": 16, "normalize": True, "device": "cpu"}
     )
-DEFAULT_EMBEDDING_MODEL = "bge-small-en-v1.5"  # overwritten once Stage 3 has a winner
+DEFAULT_EMBEDDING_MODEL = "all-MiniLM-L6-v2"  # overwritten once Stage 3 has a winner
 
 # ---------------------------------------------------------------------------
 # Stage 4 -- Vector DB

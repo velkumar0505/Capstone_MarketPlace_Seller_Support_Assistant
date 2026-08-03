@@ -14,6 +14,110 @@ from typing import List, Dict, Callable, Optional
 
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])")
 PARAGRAPH_SPLIT = re.compile(r"\n\s*\n")
+HEADER_FOOTER_RE = re.compile(r"(?im)^(page\s*\d+|amazon\s+seller\s+central|seller\s+code\s+of\s+conduct|business\s+solutions\s+agreement|selling\s+policies|confidential|draft|revised\s*\d+.*)$")
+HEADING_LINE_RE = re.compile(r"^(#{1,6}\s+|[A-Z][A-Za-z0-9/&()' -]{1,40}(:|\.|$)|[A-Z][A-Z0-9 _/&()'-]{2,}:?)$")
+BULLET_LINE_RE = re.compile(r"^(\s*(?:[-•*]|\d+[.)]|[a-zA-Z][.)])\s+)")
+
+
+def _normalize_text(text: str) -> str:
+    """Clean extracted PDF text before chunking.
+
+    This step lightly normalizes the text for policy documents by:
+    - collapsing repeated whitespace and line breaks
+    - removing obvious repeated headers/footers
+    - preserving paragraph and heading boundaries
+    """
+    if not text:
+        return ""
+
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    text = re.sub(r"(?<!\n)\n(?!\n)", " ", text)
+    text = re.sub(r"\n\s+", "\n", text)
+    text = re.sub(r"\s+", " ", text)
+
+    lines = [line.strip() for line in text.split("\n") if line.strip()]
+    filtered_lines = []
+    for line in lines:
+        if HEADER_FOOTER_RE.match(line):
+            continue
+        filtered_lines.append(line)
+
+    cleaned = "\n\n".join(filtered_lines)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _looks_like_heading(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or BULLET_LINE_RE.match(stripped):
+        return False
+    if stripped.startswith("#"):
+        return True
+    if stripped.endswith(":") and len(stripped) <= 80:
+        return True
+    if re.match(r"^(section|part|chapter|rule|policy|requirement|guideline|note|example)\b", stripped, re.I):
+        return True
+    if len(stripped.split()) <= 8 and re.fullmatch(r"[A-Z0-9][A-Za-z0-9/&()' -]{1,60}", stripped):
+        return True
+    return False
+
+
+def _split_structural_blocks(text: str) -> List[str]:
+    if not text:
+        return []
+
+    blocks = []
+    current = []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if not stripped:
+            if current:
+                blocks.append("\n".join(current).strip())
+                current = []
+            continue
+
+        if _looks_like_heading(stripped):
+            if current:
+                blocks.append("\n".join(current).strip())
+                current = []
+            current = [stripped]
+            continue
+
+        if BULLET_LINE_RE.match(stripped):
+            if current and (BULLET_LINE_RE.match(current[-1]) or _looks_like_heading(current[-1])):
+                current.append(stripped)
+            else:
+                if current:
+                    blocks.append("\n".join(current).strip())
+                current = [stripped]
+            continue
+
+        if current and (_looks_like_heading(current[-1]) or BULLET_LINE_RE.match(current[-1])):
+            current.append(stripped)
+        elif current:
+            current.append(stripped)
+        else:
+            current = [stripped]
+
+    if current:
+        blocks.append("\n".join(current).strip())
+
+    return [block for block in blocks if block]
+
+
+def _prepare_pages(pages: List[Dict]) -> List[Dict]:
+    prepared = []
+    for page in pages:
+        text = _normalize_text(page.get("text", ""))
+        prepared.append({
+            **page,
+            "text": text,
+            "blocks": _split_structural_blocks(text),
+        })
+    return prepared
 
 
 def _word_count(text: str) -> int:
@@ -36,8 +140,11 @@ def fixed_size_chunks(pages: List[Dict], doc: str, size: int, overlap: int) -> L
     """
     chunks = []
     idx = 0
-    for p in pages:
-        words = p["text"].split()
+    prepared_pages = _prepare_pages(pages)
+    for p in prepared_pages:
+        blocks = p.get("blocks") or [p["text"]]
+        block_text = "\n\n".join(blocks)
+        words = block_text.split()
         i = 0
         while i < len(words):
             piece = words[i:i + size]
@@ -58,26 +165,28 @@ def recursive_chunks(pages: List[Dict], doc: str, size: int, overlap: int) -> Li
     """
     chunks = []
     idx = 0
-    for p in pages:
-        sentences = SENTENCE_SPLIT.split(p["text"].strip())
-        sentences = [s for s in sentences if s.strip()]
-        current: List[str] = []
-        current_len = 0
-        for sent in sentences:
-            sent_len = _word_count(sent)
-            if current_len + sent_len > size and current:
-                chunk_text = " ".join(current)
-                chunks.append(_make_chunk(doc, p["page"], idx, chunk_text))
+    prepared_pages = _prepare_pages(pages)
+    for p in prepared_pages:
+        blocks = p.get("blocks") or [p["text"]]
+        for block in blocks:
+            sentences = SENTENCE_SPLIT.split(block.strip())
+            sentences = [s for s in sentences if s.strip()]
+            current: List[str] = []
+            current_len = 0
+            for sent in sentences:
+                sent_len = _word_count(sent)
+                if current_len + sent_len > size and current:
+                    chunk_text = " ".join(current)
+                    chunks.append(_make_chunk(doc, p["page"], idx, chunk_text))
+                    idx += 1
+                    tail_words = chunk_text.split()[-overlap:] if overlap else []
+                    current = [" ".join(tail_words)] if tail_words else []
+                    current_len = len(tail_words)
+                current.append(sent)
+                current_len += sent_len
+            if current:
+                chunks.append(_make_chunk(doc, p["page"], idx, " ".join(current)))
                 idx += 1
-                # carry overlap words from the tail of this chunk forward
-                tail_words = chunk_text.split()[-overlap:] if overlap else []
-                current = [" ".join(tail_words)] if tail_words else []
-                current_len = len(tail_words)
-            current.append(sent)
-            current_len += sent_len
-        if current:
-            chunks.append(_make_chunk(doc, p["page"], idx, " ".join(current)))
-            idx += 1
     return chunks
 
 
@@ -100,13 +209,14 @@ def semantic_chunks(pages: List[Dict], doc: str,
 
     chunks = []
     idx = 0
-    for p in pages:
-        paragraphs = [para.strip() for para in PARAGRAPH_SPLIT.split(p["text"]) if para.strip()]
+    prepared_pages = _prepare_pages(pages)
+    for p in prepared_pages:
+        paragraphs = p.get("blocks") or [p["text"]]
+        paragraphs = [para.strip() for para in paragraphs if para.strip()]
         if not paragraphs:
             continue
 
         if embed_fn is None:
-            # structural fallback: merge short paragraphs up to max_size words
             current, current_len = [], 0
             for para in paragraphs:
                 para_len = _word_count(para)

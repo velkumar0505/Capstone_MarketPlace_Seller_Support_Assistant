@@ -1,0 +1,6 @@
+rag_capstone/data/.chroma/
+rag_capstone/.env
+rag_capstone/data/.chroma/
+rag_capstone/.env/
+rag_capstone/data/.chroma/
+rag_capstone/*.bin/

@@ -9,6 +9,7 @@ nltk==3.8.1
 # --- Embeddings (Stage 3) ---
 sentence-transformers==3.0.1
 openai==1.40.0            # only needed if you compare text-embedding-3-small / GPT models
+httpx<0.28                # compatible with openai 1.40.x and proxy-based environments
 
 # --- Sparse retrieval (Stage 5) ---
 rank-bm25==0.2.2

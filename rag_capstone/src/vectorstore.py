@@ -13,12 +13,24 @@ from pathlib import Path
 from typing import List, Dict, Tuple
 
 
+def _normalize_chunk_metadata(chunk: Dict) -> Dict[str, object]:
+    text = chunk.get("text", "") or ""
+    page = chunk.get("page", 0)
+    return {
+        "chunk_id": chunk.get("chunk_id", ""),
+        "doc": chunk.get("doc", ""),
+        "page": int(page) if isinstance(page, (int, float)) else 0,
+        "word_count": len(text.split()),
+        "char_count": len(text),
+    }
+
+
 class ChromaStore:
     name = "chromadb"
 
     def __init__(self, collection_name: str = "amazon_seller_docs"):
         import chromadb
-        self.client = chromadb.Client()
+        self.client = chromadb.PersistentClient(path=str(Path(__file__).resolve().parent.parent / "data" / ".chroma"))
         self.collection_name = collection_name
         try:
             self.client.delete_collection(collection_name)
@@ -26,13 +38,13 @@ class ChromaStore:
             pass
         self.collection = self.client.create_collection(collection_name, metadata={"hnsw:space": "cosine"})
         self.chunks_by_id = {}
+        self.metadata_by_id = {}
 
     def build(self, chunks: List[Dict], embeddings: List[List[float]]) -> float:
         t0 = time.perf_counter()
         ids = [c["chunk_id"] for c in chunks]
-        metadatas = [{"doc": c["doc"], "page": c["page"]} for c in chunks]
+        metadatas = [_normalize_chunk_metadata(c) for c in chunks]
         documents = [c["text"] for c in chunks]
-        # Chroma has a batch limit; insert in batches of 500
         for i in range(0, len(ids), 500):
             self.collection.add(
                 ids=ids[i:i + 500],
@@ -41,6 +53,7 @@ class ChromaStore:
                 documents=documents[i:i + 500],
             )
         self.chunks_by_id = {c["chunk_id"]: c for c in chunks}
+        self.metadata_by_id = {c["chunk_id"]: _normalize_chunk_metadata(c) for c in chunks}
         return time.perf_counter() - t0
 
     def search(self, query_vec: List[float], top_k: int) -> List[Tuple[str, float]]:
@@ -63,6 +76,7 @@ class FaissStore:
     def __init__(self):
         self.index = None
         self.chunks = []
+        self.metadata_by_id = {}
         self.dims = None
 
     def build(self, chunks: List[Dict], embeddings: List[List[float]]) -> float:
@@ -74,6 +88,7 @@ class FaissStore:
         self.index = faiss.IndexFlatIP(self.dims)  # inner product on normalized vecs == cosine
         self.index.add(arr)
         self.chunks = chunks
+        self.metadata_by_id = {c["chunk_id"]: _normalize_chunk_metadata(c) for c in chunks}
         return time.perf_counter() - t0
 
     def search(self, query_vec: List[float], top_k: int) -> List[Tuple[str, float]]:

@@ -13,6 +13,11 @@ import json
 import sys
 from pathlib import Path
 
+try:
+    import pyperclip
+except Exception:  # pragma: no cover
+    pyperclip = None
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import streamlit as st
@@ -95,36 +100,171 @@ def answer_question(question, final_cfg, llm_entry, embedder, store, bm25, chunk
     return answer, retrieved
 
 
-def main():
-    st.set_page_config(page_title="Amazon Seller Support Assistant", page_icon="📦")
-    st.title("📦 Amazon Marketplace Seller Support Assistant")
-    st.caption(
-        "Answers third-party sellers' questions about fees, account rules, and the "
-        "seller code of conduct -- grounded only in Amazon's own Business Solutions "
-        "Agreement, Seller Code of Conduct, and Selling Policies documents."
-    )
+def render_feature_cards():
+    cards = [
+        ("📘 Grounded answers", "Responses stay within the seller policy documents supplied to the assistant."),
+        ("🧾 Source citations", "Each answer cites the document and page so you can verify the policy reference."),
+        ("🛡️ Seller-scope guardrails", "Buyer-style questions are redirected to the appropriate support path."),
+    ]
+    cols = st.columns(3)
+    for col, (title, body) in zip(cols, cards):
+        with col.container():
+            st.markdown(
+                f"<div style='padding:0.9rem; border:1px solid #e5eaf2; border-radius:12px; background:#fbfcfe; height:100%;'>"
+                f"<strong>{title}</strong><br>{body}</div>",
+                unsafe_allow_html=True,
+            )
 
-    final_cfg, llm_entry, embedder, store, bm25, chunks_by_id, reranker, use_rerank = load_pipeline()
 
+def render_example_questions():
+    examples = [
+        "Under what conditions can Amazon suspend my seller account?",
+        "Can I ask a customer to remove a negative review?",
+        "What are the referral fees mentioned in the selling policies doc?",
+    ]
+    st.markdown("### ✨ Try one of these")
+    cols = st.columns(3)
+    for col, example in zip(cols, examples):
+        if col.button(example, use_container_width=True):
+            st.session_state["pending_question"] = example
+            st.rerun()
+
+
+def render_sidebar(final_cfg, llm_entry):
     with st.sidebar:
-        st.subheader("Active pipeline")
+        st.subheader("⚙️ Active pipeline")
         st.json(final_cfg)
         st.write(f"**LLM:** {llm_entry['name']}")
-        st.caption("Populated from results/*.json after running eval/run_ablations.py and eval/run_llm_eval.py.")
+        st.caption("Loaded from results/*.json after running the evaluation scripts.")
+
+        st.divider()
+        st.subheader("📚 Covered documents")
+        for name in config.PDF_FILES:
+            st.caption(f"• {name}")
+
+        st.divider()
+        if st.button("🧹 Clear chat", use_container_width=True):
+            st.session_state.history = []
+            st.session_state.pop("pending_question", None)
+            st.rerun()
+
+
+def render_sources(sources):
+    if not sources:
+        return
+    with st.expander("Sources", expanded=False):
+        for s in sources:
+            st.markdown(
+                f"<div style='padding:0.8rem 0.9rem; border:1px solid #dfe6ee; border-radius:10px; margin-bottom:0.6rem; background:#fbfcfe;'>"
+                f"<strong>{s['doc']}, p.{s['page']}</strong><br>{s['text'][:400] + ('...' if len(s['text']) > 400 else '')}</div>",
+                unsafe_allow_html=True,
+            )
+
+
+def render_message_actions(text):
+    col1, col2 = st.columns([1, 4])
+    with col1:
+        if st.button("📋 Copy", key=f"copy_{abs(hash(text))}", use_container_width=True):
+            if pyperclip is not None:
+                pyperclip.copy(text)
+                st.toast("Answer copied to clipboard")
+            else:
+                st.toast("Clipboard library unavailable")
+
+
+def render_chat_search():
+    search_query = st.sidebar.text_input("🔎 Search chat history", placeholder="Type a keyword")
+    if not search_query:
+        return []
+    return [entry for entry in st.session_state.history if search_query.lower() in str(entry[1]).lower()]
+
+
+def main():
+    st.set_page_config(page_title="Amazon Seller Support Assistant", page_icon="📦")
+
+    if "theme" not in st.session_state:
+        st.session_state.theme = "light"
+
+    if st.sidebar.toggle("🌙 Dark mode", value=st.session_state.theme == "dark"):
+        st.session_state.theme = "dark"
+    else:
+        st.session_state.theme = "light"
+
+    theme_css = """
+    <style>
+    .block-container { padding-top: 1.5rem; }
+    .stChatMessage { border-radius: 12px; }
+    </style>
+    """
+    if st.session_state.theme == "dark":
+        theme_css += """
+        <style>
+        .stApp { background: #0f172a; color: #f8fafc; }
+        .block-container { background: #0f172a; }
+        .stMarkdown, .stTextInput > label, .stTextArea > label, .stSelectbox > label, .stSidebar * { color: #f8fafc !important; }
+        .st-emotion-cache-1y4p8pa, .st-emotion-cache-1r6slb0, .st-emotion-cache-1wmy9hl, .st-emotion-cache-1v0mbdj { background-color: #111827 !important; border-color: #334155 !important; }
+        .stAlert, .stInfo, .stSuccess, .stWarning, .stError { background-color: #1e293b !important; }
+        </style>
+        """
+    st.markdown(theme_css, unsafe_allow_html=True)
+
+    st.title("📦 Amazon Marketplace Seller Support Assistant")
+    st.markdown(
+        "<div style='padding: 0.6rem 0.8rem; border-radius: 10px; background: #f7f9fc; border: 1px solid #e5eaf2; margin-bottom: 1rem;'>"
+        "<strong>Seller-first support</strong> — grounded only in Amazon's own policy documents, with clear scope handling for buyer-style questions.</div>",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Ask about fees, account rules, seller conduct, and policy guidance. The bot cites the source document and page for each answer."
+    )
+    render_feature_cards()
 
     if "history" not in st.session_state:
         st.session_state.history = []
 
-    for role, text, sources in st.session_state.history:
+    try:
+        final_cfg, llm_entry, embedder, store, bm25, chunks_by_id, reranker, use_rerank = load_pipeline()
+    except Exception as exc:
+        st.error("The assistant is not ready yet. Please add an LLM API key and restart the app.")
+        st.caption(str(exc))
+        st.stop()
+
+    render_sidebar(final_cfg, llm_entry)
+
+    render_example_questions()
+
+    search_results = render_chat_search()
+    if search_results:
+        st.subheader("🔎 Matching chat history")
+        for role, text, sources in search_results:
+            with st.expander(f"{role.title()} message"):
+                st.write(text)
+                render_sources(sources)
+
+    if not st.session_state.history:
+        st.info("Ask a seller-specific question to get started. The assistant will cite the source document and page for each answer.", icon="💬")
+        quick_actions = [
+            "How can I appeal a policy warning?",
+            "What seller conduct issues can lead to account action?",
+            "What fees are discussed in the selling policies document?",
+        ]
+        action_cols = st.columns(3)
+        for col, action in zip(action_cols, quick_actions):
+            if col.button(action, use_container_width=True):
+                st.session_state["pending_question"] = action
+                st.rerun()
+
+    history_to_render = st.session_state.history if not search_results else search_results
+    for role, text, sources in history_to_render:
         with st.chat_message(role):
             st.write(text)
-            if sources:
-                with st.expander("Sources"):
-                    for s in sources:
-                        st.write(f"**{s['doc']}, p.{s['page']}**")
-                        st.caption(s["text"][:400] + ("..." if len(s["text"]) > 400 else ""))
+            render_sources(sources)
+            if role == "assistant":
+                render_message_actions(text)
 
-    question = st.chat_input("Ask about fees, account suspension, reviews policy, etc.")
+    pending_question = st.session_state.pop("pending_question", None)
+    question = pending_question or st.chat_input("Ask about fees, account suspension, reviews policy, etc.")
+
     if question:
         st.session_state.history.append(("user", question, None))
         with st.chat_message("user"):
@@ -135,11 +275,7 @@ def main():
                 answer, sources = answer_question(
                     question, final_cfg, llm_entry, embedder, store, bm25, chunks_by_id, reranker, use_rerank)
             st.write(answer)
-            if sources:
-                with st.expander("Sources"):
-                    for s in sources:
-                        st.write(f"**{s['doc']}, p.{s['page']}**")
-                        st.caption(s["text"][:400] + ("..." if len(s["text"]) > 400 else ""))
+            render_sources(sources)
         st.session_state.history.append(("assistant", answer, sources))
 
 

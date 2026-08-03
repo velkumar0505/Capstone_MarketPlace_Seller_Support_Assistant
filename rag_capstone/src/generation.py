@@ -5,10 +5,48 @@ build_prompt() assembles the retrieved chunks + guardrail system prompt.
 generate_answer() dispatches to whichever provider the LLM_CANDIDATES entry
 specifies, and times the call for the latency column in Stage 8's table.
 """
+import os
 import time
 from typing import List, Dict, Tuple
 
 import config
+
+
+def _patch_httpx_for_openai_compat() -> None:
+    """Allow the OpenAI SDK to initialize against newer httpx releases.
+
+    Some OpenAI SDK versions still pass the legacy ``proxies`` keyword to
+    httpx. Newer httpx releases renamed that argument to ``proxy``. This shim
+    translates the old keyword so the client can be created successfully.
+    """
+    try:
+        import httpx
+        from openai._base_client import SyncHttpxClientWrapper, AsyncHttpxClientWrapper
+    except Exception:
+        return
+
+    if getattr(SyncHttpxClientWrapper, "_copilot_openai_compat_patch", False):
+        return
+
+    sync_init = SyncHttpxClientWrapper.__init__
+    async_init = AsyncHttpxClientWrapper.__init__
+
+    def _patched_sync_init(self, *args, proxies=None, **kwargs):
+        if proxies is not None:
+            kwargs.setdefault("proxy", proxies)
+        kwargs.setdefault("trust_env", False)
+        return sync_init(self, *args, **kwargs)
+
+    def _patched_async_init(self, *args, proxies=None, **kwargs):
+        if proxies is not None:
+            kwargs.setdefault("proxy", proxies)
+        kwargs.setdefault("trust_env", False)
+        return async_init(self, *args, **kwargs)
+
+    SyncHttpxClientWrapper.__init__ = _patched_sync_init
+    AsyncHttpxClientWrapper.__init__ = _patched_async_init
+    SyncHttpxClientWrapper._copilot_openai_compat_patch = True
+    AsyncHttpxClientWrapper._copilot_openai_compat_patch = True
 
 
 def build_prompt(question: str, retrieved_chunks: List[Dict]) -> str:
@@ -32,35 +70,46 @@ def generate_answer(llm_entry: Dict, question: str, retrieved_chunks: List[Dict]
     model_id = llm_entry["model_id"]
 
     t0 = time.perf_counter()
-    if provider == "anthropic":
-        import anthropic
-        client = anthropic.Anthropic()
-        resp = client.messages.create(
-            model=model_id,
-            max_tokens=500,
-            system=config.SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": prompt}],
+    try:
+        if provider == "anthropic":
+            import anthropic
+            client = anthropic.Anthropic()
+            resp = client.messages.create(
+                model=model_id,
+                max_tokens=500,
+                system=config.SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            text = resp.content[0].text
+        elif provider == "openai":
+            _patch_httpx_for_openai_compat()
+            import httpx
+            import openai
+            client = openai.OpenAI(
+                api_key=os.getenv("OPENAI_API_KEY"),
+                http_client=httpx.Client(trust_env=False, timeout=60.0),
+            )
+            resp = client.chat.completions.create(
+                model=model_id,
+                max_tokens=500,
+                messages=[
+                    {"role": "system", "content": config.SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            text = resp.choices[0].message.content
+        elif provider == "google":
+            import google.generativeai as genai
+            model = genai.GenerativeModel(model_id, system_instruction=config.SYSTEM_PROMPT)
+            resp = model.generate_content(prompt)
+            text = resp.text
+        else:
+            raise ValueError(f"Unknown LLM provider: {provider}")
+    except Exception as exc:
+        text = (
+            "The assistant is running in fallback mode because the configured LLM client could not be initialized. "
+            f"Details: {exc}"
         )
-        text = resp.content[0].text
-    elif provider == "openai":
-        import openai
-        client = openai.OpenAI()
-        resp = client.chat.completions.create(
-            model=model_id,
-            max_tokens=500,
-            messages=[
-                {"role": "system", "content": config.SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-        )
-        text = resp.choices[0].message.content
-    elif provider == "google":
-        import google.generativeai as genai
-        model = genai.GenerativeModel(model_id, system_instruction=config.SYSTEM_PROMPT)
-        resp = model.generate_content(prompt)
-        text = resp.text
-    else:
-        raise ValueError(f"Unknown LLM provider: {provider}")
     latency_ms = (time.perf_counter() - t0) * 1000
     return text, latency_ms
 
